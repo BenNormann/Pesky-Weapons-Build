@@ -200,6 +200,42 @@
     <div class="table-wrap" id="runs-table"></div>
   </details>
 
+  <h2 class="section-head">Singleplayer tutorial</h2>
+  <p class="sub">One report per play of the weapons tutorial (TUTORIAL / SINGLEPLAYER on the menu), sent when the player
+    finishes it or leaves. Each step is one of the narrator's instructions; a play is timed from the scene loading.</p>
+
+  <section class="tiles" aria-label="Tutorial numbers">
+    <div class="tile"><div class="label">Tutorial plays</div><div class="value" id="t-tut">–</div><div class="n" id="t-tut-n"></div></div>
+    <div class="tile"><div class="label">Finished it</div><div class="value" id="t-tut-done">–</div><div class="n" id="t-tut-done-n"></div></div>
+    <div class="tile"><div class="label">Typical time to finish</div><div class="value" id="t-tut-length">–</div><div class="n" id="t-tut-length-n"></div></div>
+    <div class="tile"><div class="label">Weapon breaks per play</div><div class="value" id="t-tut-breaks">–</div><div class="n" id="t-tut-breaks-n"></div></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>Which lesson stops players: reached vs cleared</h2>
+      <p class="note">Of the plays that reached each lesson, how many went on to the next one (the percentage).</p>
+      <div class="legend" id="l-tut-funnel"></div>
+      <div class="chart" id="c-tut-funnel"></div>
+    </div>
+    <div class="card">
+      <h2>Time to clear each lesson</h2>
+      <p class="note">From the lesson's first instruction to the next lesson's, one dot per play that cleared it.</p>
+      <div class="chart" id="c-tut-time"></div>
+    </div>
+    <div class="card wide">
+      <h2>How far players get, step by step</h2>
+      <p class="note">How many plays reached each instruction, in order; the percentage is of all plays. Hover a column
+        for the time spent there and how many players left the tutorial at it.</p>
+      <div class="chart" id="c-tut-steps"></div>
+    </div>
+  </section>
+
+  <details>
+    <summary>Tutorial plays table</summary>
+    <div class="table-wrap" id="tut-table"></div>
+  </details>
+
   <h2 class="section-head">Physics glitches</h2>
   <p class="sub">Weapons that fell out of the world, went through a floor, or were shoved further in one physics step than
     their speed explains. Logged by whichever machine runs that weapon's physics, with any number of players.</p>
@@ -273,8 +309,20 @@
   ];
   // Meetings of a run in order; the third and any later ones share a column.
   var MEETINGS = ['1st', '2nd', '3rd+'];
+  // The tutorial's lessons and narrator steps in order (TutorialReport.LessonOf / LabelOf). 25 (a weapon broke) is
+  // counted in weapon_breaks, not a step; 40 is the finish.
+  var LESSONS = ['Plate', 'Dagger Lever', 'Cage + Combat', 'Sword Circuit'];
+  var STEPS = [
+    { step: 0, label: 'possess a weapon' }, { step: 1, label: 'launch' }, { step: 2, label: 'weigh the plate' },
+    { step: 3, label: 'plate latched' }, { step: 10, label: 'switch to the Dagger' }, { step: 11, label: 'strike the lever' },
+    { step: 12, label: 'lever hit' }, { step: 20, label: 'fly through the bars' }, { step: 21, label: 'through: hit the lever' },
+    { step: 22, label: 'inside: get Key 1' }, { step: 23, label: 'defeat the guards' }, { step: 24, label: 'guards defeated' },
+    { step: 30, label: 'fetch Key 1' }, { step: 31, label: 'switch to the Sword' }, { step: 32, label: 'seal the circuit' },
+    { step: 33, label: 'repossess the Sword' }, { step: 34, label: 'carry the Sword out' }, { step: 40, label: 'complete' }
+  ];
+  function lessonOf(step) { return step >= 40 ? LESSONS.length : Math.floor(step / 10); }
 
-  var data = { runs: [], rooms: [], votes: [], glitches: [] };
+  var data = { runs: [], rooms: [], votes: [], glitches: [], tutorials: [], tutorial_steps: [] };
   var $ = function (id) { return document.getElementById(id); };
 
   function src() {
@@ -310,7 +358,9 @@
           runs: (json.runs || []).filter(function (r) { return r.run_id; }),
           rooms: json.rooms || [],
           votes: json.votes || [],
-          glitches: (json.glitches || []).filter(function (g) { return g.glitch_id; })
+          glitches: (json.glitches || []).filter(function (g) { return g.glitch_id; }),
+          tutorials: (json.tutorials || []).filter(function (t) { return t.tut_id; }),
+          tutorial_steps: json.tutorial_steps || []
         };
         status('');
         $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ';
@@ -337,6 +387,7 @@
     var builds = {};
     data.runs.forEach(function (r) { builds[String(r.build)] = true; });
     data.glitches.forEach(function (g) { builds[String(g.build)] = true; });
+    data.tutorials.forEach(function (t) { builds[String(t.build)] = true; });
     sel.length = 1;
     Object.keys(builds).sort().forEach(function (b) {
       var o = document.createElement('option');
@@ -367,6 +418,7 @@
     outcomeChart(finished);
     voteCharts(votes);
     table(runs);
+    tutorial(build);
     glitches(build);
   }
 
@@ -547,6 +599,95 @@
       }).join('') + '</tr>';
     });
     $('runs-table').innerHTML = html + '</tbody></table>' + (runs.length ? '' : '<p class="empty">No runs.</p>');
+  }
+
+  // ---------------------------------------------------------------- the singleplayer tutorial
+
+  function tutorial(build) {
+    var plays = data.tutorials.filter(function (t) { return !build || String(t.build) === build; });
+    var byId = {};
+    plays.forEach(function (t) { byId[t.tut_id] = { play: t, steps: {} }; });
+    data.tutorial_steps.forEach(function (s) {
+      var p = byId[s.tut_id];
+      if (p) p.steps[num(s.step)] = s;
+    });
+    var all = Object.keys(byId).map(function (id) { return byId[id]; });
+    var done = plays.filter(function (t) { return t.outcome === 'completed'; });
+
+    $('t-tut').textContent = plays.length;
+    $('t-tut-n').textContent = (plays.length - done.length) + ' left before the end';
+    $('t-tut-done').textContent = pct(done.length, plays.length);
+    $('t-tut-done-n').textContent = done.length + ' of ' + plural(plays.length, 'play');
+    var lengths = done.map(function (t) { return num(t.duration_s); });
+    $('t-tut-length').textContent = lengths.length ? clock(median(lengths)) : '–';
+    $('t-tut-length-n').textContent = lengths.length ? 'median of ' + plural(lengths.length, 'finished play') : 'nobody has finished yet';
+    var breaks = plays.reduce(function (a, t) { return a + num(t.weapon_breaks); }, 0);
+    $('t-tut-breaks').textContent = plays.length ? (breaks / plays.length).toFixed(1) : '–';
+    $('t-tut-breaks-n').textContent = plural(breaks, 'break') + ' in all';
+
+    // A lesson starts at its first step reached; it is cleared when a later lesson (or the finish) was reached.
+    function startOf(p, lesson) {
+      var t = null;
+      Object.keys(p.steps).forEach(function (k) {
+        if (lessonOf(num(k)) === lesson) t = t === null ? num(p.steps[k].reached_s) : Math.min(t, num(p.steps[k].reached_s));
+      });
+      return t;
+    }
+    var groups = LESSONS.map(function (name, i) {
+      var g = { name: name, reached: 0, times: [] };
+      all.forEach(function (p) {
+        var start = startOf(p, i);
+        if (start === null) return;
+        g.reached++;
+        for (var j = i + 1; j <= LESSONS.length; j++) {
+          var next = startOf(p, j);
+          if (next !== null) { g.times.push(Math.max(0, next - start)); return; }
+        }
+        if (p.play.outcome === 'completed') g.times.push(Math.max(0, num(p.play.duration_s) - start));
+      });
+      g.times.sort(function (a, b) { return a - b; });
+      return g;
+    });
+
+    var series = [
+      { label: 'Reached', color: 'var(--muted)' },
+      { label: 'Cleared', color: 'var(--s1)' }
+    ];
+    legend('l-tut-funnel', series);
+    grouped($('c-tut-funnel'), plays.length ? groups.map(function (g, i) {
+      return { label: 'Lesson ' + (i + 1), sub: g.name, values: [g.reached, g.times.length], text: g.reached ? pct(g.times.length, g.reached) : '',
+        tip: '<b>' + esc(g.name) + '</b>' + plural(g.reached, 'play') + ' reached it<br>' + g.times.length + ' cleared it (' + pct(g.times.length, g.reached) + ')' };
+    }) : [], series, 'No tutorial plays yet.');
+
+    boxes($('c-tut-time'), groups.map(function (g, i) {
+      var s = g.times;
+      return { label: 'Lesson ' + (i + 1), sub: g.name, values: s,
+        tip: '<b>' + esc(g.name) + '</b>' + (s.length
+          ? plural(s.length, 'play') + ' cleared it<br>median ' + clock(quantile(s, 0.5)) + ', fastest ' + clock(s[0]) + ', slowest ' + clock(s[s.length - 1])
+          : 'nobody has cleared it yet') };
+    }), plays.length ? '' : 'No tutorial plays yet.');
+
+    bars($('c-tut-steps'), plays.length ? STEPS.map(function (st, i) {
+      var reached = all.filter(function (p) { return p.steps[st.step]; });
+      var spent = reached.map(function (p) { return num(p.steps[st.step].seconds); }).sort(function (a, b) { return a - b; });
+      var left = plays.filter(function (t) { return t.outcome !== 'completed' && num(t.last_step) === st.step; }).length;
+      var first = !i || lessonOf(STEPS[i - 1].step) !== lessonOf(st.step);
+      return { label: st.label, sub: first ? (LESSONS[lessonOf(st.step)] || '') : '', value: reached.length, text: pct(reached.length, plays.length),
+        tip: '<b>' + esc(st.label) + '</b>' + plural(reached.length, 'play') + ' got here (' + pct(reached.length, plays.length) + ')'
+          + (spent.length && st.step !== 40 ? '<br>median ' + clock(quantile(spent, 0.5)) + ' spent here' : '')
+          + (st.step !== 40 ? '<br>' + left + ' left the tutorial here' : '') };
+    }) : [], { format: function (v) { return String(Math.round(v)); }, integer: true, empty: 'No tutorial plays yet.' });
+
+    var cols = ['tut_id', 'received_at', 'build', 'outcome', 'duration_s', 'last_lesson', 'last_step', 'steps_reached',
+      'weapon_breaks', 'possessions'];
+    var numeric = { duration_s: 1, last_step: 1, steps_reached: 1, weapon_breaks: 1, possessions: 1 };
+    var html = '<table><thead><tr>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>';
+    plays.slice().reverse().forEach(function (t) {
+      html += '<tr>' + cols.map(function (c) {
+        return '<td' + (numeric[c] ? ' class="num"' : '') + '>' + esc(t[c] === undefined ? '' : String(t[c])) + '</td>';
+      }).join('') + '</tr>';
+    });
+    $('tut-table').innerHTML = html + '</tbody></table>' + (plays.length ? '' : '<p class="empty">No tutorial plays.</p>');
   }
 
   // ---------------------------------------------------------------- glitches
