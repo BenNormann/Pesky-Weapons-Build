@@ -302,15 +302,16 @@
   // drawn from the regular ones, then one boss room (Run.asset randomRoomIds and bossRoomIds), so a room's place in a
   // run says nothing about which room it is and the room charts go by id. The names are the installed rooms'
   // (Labyrinth.asset); older rows carry other labels for the same ids (5 was Fetch), so rows are matched by id. An id
-  // not listed here still gets a column, under the label its rows carry.
+  // not listed here still gets a column, under the label its rows carry. The Loop is a boss room since 2026-12-04
+  // (it was a regular one before: its rows from older builds are runs that drew it as room 1, 2 or 3).
   var ROOMS = [
     { id: 3, name: 'Hold the Door' },
     { id: 4, name: 'Cut the Rope' },
     { id: 5, name: 'Jailbreak' },
     { id: 6, name: 'Short Circuit' },
-    { id: 8, name: 'The Loop' },
     { id: 9, name: 'The Coliseum' },
     { id: 7, name: 'Home Run', boss: true },
+    { id: 8, name: 'The Loop', boss: true },
     { id: 10, name: 'The Guardian', boss: true }
   ];
   function isBoss(id) {
