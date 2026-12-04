@@ -298,15 +298,25 @@
   ];
   // A run the host left mid-way has no outcome; it is drawn only with "Include runs the host left mid-way" on.
   var ABANDONED = { key: 'abandoned', label: 'Host left mid-way', color: 'var(--muted)' };
-  // The run's rooms in run order, by room id: a fixed axis, whatever the data holds. The names are the installed
-  // rooms' (RoomsV3Builder.DisplayNames); older rows carry other labels for the same ids, so rows are matched by id.
+  // Every room a run can draw, by room id: a fixed axis, whatever the data holds. Since round 41 a run is three rooms
+  // drawn from the regular ones, then one boss room (Run.asset randomRoomIds and bossRoomIds), so a room's place in a
+  // run says nothing about which room it is and the room charts go by id. The names are the installed rooms'
+  // (Labyrinth.asset); older rows carry other labels for the same ids (5 was Fetch), so rows are matched by id. An id
+  // not listed here still gets a column, under the label its rows carry.
   var ROOMS = [
     { id: 3, name: 'Hold the Door' },
     { id: 4, name: 'Cut the Rope' },
-    { id: 5, name: 'Fetch' },
+    { id: 5, name: 'Jailbreak' },
     { id: 6, name: 'Short Circuit' },
-    { id: 7, name: 'Home Run' }
+    { id: 8, name: 'The Loop' },
+    { id: 9, name: 'The Coliseum' },
+    { id: 7, name: 'Home Run', boss: true },
+    { id: 10, name: 'The Guardian', boss: true }
   ];
+  function isBoss(id) {
+    for (var i = 0; i < ROOMS.length; i++) if (ROOMS[i].id === num(id)) return !!ROOMS[i].boss;
+    return false;
+  }
   // Meetings of a run in order; the third and any later ones share a column.
   var MEETINGS = ['1st', '2nd', '3rd+'];
   // The tutorial's lessons and narrator steps in order (TutorialReport.LessonOf / LabelOf). 25 (a weapon broke) is
@@ -414,7 +424,7 @@
 
     tiles(runs, finished, votes);
     roomCharts(rooms, runs);
-    flowChart(runs);
+    flowChart(runs, rooms);
     outcomeChart(finished);
     voteCharts(votes);
     table(runs);
@@ -459,17 +469,23 @@
     $('t-hit-n').textContent = hits + ' of ' + plural(votes.length, 'vote');
   }
 
-  // One entry per room of ROOMS, in run order, matched by room id: how many runs reached it, how many cleared
-  // it, and the seconds each clearing took.
+  // One entry per room of ROOMS (the regular rooms, then the bosses), then any other room id the rows hold, matched by
+  // room id: how many runs reached it, how many cleared it, and the seconds each clearing took.
   function roomGroups(rooms) {
-    var groups = ROOMS.map(function (r, i) {
-      return { id: r.id, label: 'Room ' + (i + 1), name: r.name, reached: 0, cleared: [] };
+    var groups = ROOMS.map(function (r) {
+      return { id: r.id, name: r.name, boss: !!r.boss, reached: 0, cleared: [] };
     });
     rooms.forEach(function (r) {
-      var g = groups.filter(function (x) { return x.id === num(r.room_id); })[0];
-      if (!g) return;
+      var id = num(r.room_id);
+      var g = groups.filter(function (x) { return x.id === id; })[0];
+      if (!g) groups.push(g = { id: id, name: roomName(id, r.room), boss: false, reached: 0, cleared: [] });
       g.reached++;
       if (bool(r.cleared)) g.cleared.push(num(r.seconds));
+    });
+    groups.forEach(function (g) {
+      g.label = g.name;
+      g.sub = g.boss ? 'boss' : '';
+      g.title = g.name + (g.boss ? ' (boss)' : '');
     });
     return groups;
   }
@@ -487,8 +503,8 @@
     ];
     legend('l-funnel', series);
     var cats = groups.map(function (g) {
-      return { label: g.label, sub: g.name, values: [g.reached, g.cleared.length], text: g.reached ? pct(g.cleared.length, g.reached) : '',
-        tip: '<b>' + esc(g.label + ': ' + g.name) + '</b>' + plural(g.reached, 'run') + ' reached it<br>'
+      return { label: g.label, sub: g.sub, values: [g.reached, g.cleared.length], text: g.reached ? pct(g.cleared.length, g.reached) : '',
+        tip: '<b>' + esc(g.title) + '</b>' + plural(g.reached, 'run') + ' reached it<br>'
           + g.cleared.length + ' cleared it (' + pct(g.cleared.length, g.reached) + ')' };
     });
     cats.push({ label: 'Exit', sub: 'escape', values: [atExit.length, exitCleared], text: atExit.length ? pct(exitCleared, atExit.length) : '',
@@ -497,8 +513,8 @@
 
     boxes($('c-room-time'), groups.map(function (g) {
       var s = g.cleared.slice().sort(function (a, b) { return a - b; });
-      return { label: g.label, sub: g.name, values: s,
-        tip: '<b>' + esc(g.label + ': ' + g.name) + '</b>' + (s.length
+      return { label: g.label, sub: g.sub, values: s,
+        tip: '<b>' + esc(g.title) + '</b>' + (s.length
           ? plural(s.length, 'run') + ' cleared it<br>median ' + clock(quantile(s, 0.5)) + ', fastest ' + clock(s[0]) + ', slowest ' + clock(s[s.length - 1])
           : 'nobody has cleared it yet') };
     }), rooms.length ? '' : 'No rooms recorded yet.');
@@ -506,16 +522,22 @@
 
   // Every run is at one stage when it stops: 0 Start (never entered room 1), 1..n a room, n + 1 the Exit room,
   // n + 2 escaped. A Sankey-style flow: the line along the top is the runs still going, each drop-off band the
-  // runs that stopped at that stage, split by how they ended.
-  function flowChart(runs) {
-    var n = ROOMS.length;
-    var stages = ['Start'].concat(ROOMS.map(function (r, i) { return 'Room ' + (i + 1); }), ['Exit', 'Escaped']);
-    var names = [''].concat(ROOMS.map(function (r) { return r.name; }), ['', '']);
+  // runs that stopped at that stage, split by how they ended. n is the longest run's room count (4 since round 41:
+  // three drawn rooms and a boss); a shorter run that reached its own Exit room stops at Exit, not at room n.
+  function flowChart(runs, rooms) {
+    var n = 0;
+    runs.forEach(function (r) { n = Math.max(n, num(r.rooms_total)); });
+    if (!n) n = 4;
+    var stages = ['Start'];
+    for (var k = 1; k <= n; k++) stages.push('Room ' + k);
+    stages.push('Exit', 'Escaped');
+    var names = [''].concat(positionNames(rooms, n), ['', '']);
     var kinds = OUTCOMES.filter(function (o) { return o.key !== 'Escaped'; }).concat([ABANDONED]);
     var stops = stages.map(function () { return {}; });
     var used = {};
     runs.forEach(function (r) {
-      var at = r.outcome === 'Escaped' ? n + 2 : Math.max(0, Math.min(n + 1, num(r.rooms_reached)));
+      var reached = num(r.rooms_reached), total = num(r.rooms_total) || n;
+      var at = r.outcome === 'Escaped' ? n + 2 : reached > total ? n + 1 : Math.max(0, Math.min(n, reached));
       if (at === n + 2) { stops[at].Escaped = (stops[at].Escaped || 0) + 1; return; }
       var key = r.ended === 'result' ? r.outcome : ABANDONED.key;
       stops[at][key] = (stops[at][key] || 0) + 1;
@@ -523,6 +545,23 @@
     });
     legend('l-flow', (stops[n + 2].Escaped ? [OUTCOMES[0]] : []).concat(kinds.filter(function (k) { return used[k.key]; })));
     flow($('c-flow'), stages, names, stops, kinds, runs.length);
+  }
+
+  // What stood at each place of the run (1..n), for the flow's tooltips: the room's name when every run had the same
+  // one there, "boss" when every one was a boss room, "drawn at random" otherwise, '' when no run got there.
+  function positionNames(rooms, n) {
+    var at = [];
+    for (var k = 0; k < n; k++) at.push({});
+    rooms.forEach(function (r) {
+      var k = num(r.index) - 1;
+      if (k >= 0 && k < n) at[k][num(r.room_id)] = r.room;
+    });
+    return at.map(function (ids) {
+      var list = Object.keys(ids);
+      if (!list.length) return '';
+      if (list.length === 1) return roomName(list[0], ids[list[0]]) + (isBoss(list[0]) ? ' (boss)' : '');
+      return list.every(isBoss) ? 'boss' : 'drawn at random';
+    });
   }
 
   function outcomeChart(finished) {
